@@ -58,9 +58,11 @@ fn try_extract_envs(line: &str) -> Option<Vec<String>> {
 }
 
 fn try_extract_target(line: &str) -> Option<String> {
-    regex!(r"^([a-zA-Z0-9_-]+):")
-        .captures(line)
-        .map(|captures| captures[1].trim().to_string())
+    let captures = regex!(r"^([a-zA-Z0-9_-]+)[ \t]*:(.*)$").captures(line)?;
+    if captures[2].trim_start_matches(':').starts_with('=') {
+        return None;
+    }
+    Some(captures[1].to_owned())
 }
 
 pub fn parse(content: &str) -> MakefileDoc {
@@ -309,6 +311,32 @@ mod tests {
         );
         assert_eq!(seed.dependencies, vec!["migrate"]);
         assert_eq!(seed.env, vec!["SEED_CLASS"]);
+    }
+
+    #[test]
+    fn parses_targets_with_whitespace_before_colon() {
+        for separator in ["", " ", "\t"] {
+            let doc = parse(&format!(
+                "## @description Build documentation\nbuild{separator}:\n\t@echo building\n\nclean:\n\t@echo cleaning\n"
+            ));
+            let commands = &doc.categories[0].commands;
+            assert_eq!(commands.len(), 1);
+            assert_eq!(commands[0].name, "build");
+            assert_eq!(commands[0].description, "Build documentation");
+        }
+    }
+
+    #[test]
+    fn ignores_variable_assignments_as_targets() {
+        for line in [
+            "MODE:=release",
+            "MODE := release",
+            "MODE::=release",
+            "MODE :::= release",
+        ] {
+            assert_eq!(try_extract_target(line), None);
+        }
+        assert_eq!(try_extract_target("build::"), Some("build".to_string()));
     }
 
     #[test]
